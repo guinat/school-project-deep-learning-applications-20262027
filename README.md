@@ -1,4 +1,4 @@
-# Application au deep learning — TD
+# Projet Usine 4.0 : groupe de Nathan
 
 Module ING3 option IA, CY Tech
 
