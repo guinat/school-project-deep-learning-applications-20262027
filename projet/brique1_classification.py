@@ -3,7 +3,7 @@ import marimo
 __generated_with = "0.25.1"
 app = marimo.App(
     width="medium",
-    app_title="Usine 4.0 - Brique à nommer",
+    app_title="Usine 4.0 - Brique 1 : Classification",
     auto_download=["html"],
 )
 
