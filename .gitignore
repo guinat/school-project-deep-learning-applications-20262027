@@ -9,3 +9,5 @@ __pycache__/
 **/__marimo__/*
 !**/__marimo__/*.html
 runs/
+
+.DS_Store
