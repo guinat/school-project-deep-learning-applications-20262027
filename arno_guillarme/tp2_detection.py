@@ -1185,7 +1185,11 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :** pour compter les personnes c'est YOLO + SAM. Il donne un masque par personne, alors que
+    DeepLab met tout le monde dans une seule région, donc deux personnes collées font une seule tache. Sur la 3e
+    image YOLO + SAM trouve 5 personnes (4 annotées). En vitesse les deux sont proches, un peu moins de 200 ms par
+    image, DeepLab étant un peu plus rapide. J'utiliserais DeepLab pour savoir si une zone est occupée, et YOLO +
+    SAM pour compter ou suivre chaque personne.
     """)
     return
 
@@ -1245,14 +1249,14 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Détecter les personnes sans casque sur un chantier |
-    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | ... |
-    | Seuil retenu et justification métier | ... |
-    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | Règle de couleur (jaune et orange) avec des règles de forme, 25 % de précision et 6 % de rappel sur helmet |
+    | Modèle retenu et pourquoi | Le YOLOv8n fourni, mAP 0,67 en validation contre 0,13 pour mon fine-tuning court, et c'est le seul qui trouve no_helmet |
+    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | Rappel 49 % ± 7 points et précision 66 % ± 8 points |
+    | Seuil retenu et justification métier | 0,15, choisi sur la validation. Un oubli coûte plus cher qu'une fausse alerte, donc je prends le rappel le plus haut tant que la précision reste correcte |
+    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | Une dizaine de secondes pour mon fine-tuning court, environ 12 min estimées pour le modèle fourni sur mon Mac (50 min annoncées sur CPU). Je n'ai pas mesuré YOLO seul, mais YOLO + SAM prennent environ 190 ms par image, donc YOLO seul va plus vite |
+    | Principaux cas d'échec | Personnes petites ou lointaines, boîtes décalées, doublons, annotations douteuses |
+    | Le deep learning est-il justifié ici ? | Oui, la baseline ne trouve que 6 % des casques et ne peut pas voir une absence |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Non, il rate une personne sans casque sur deux. Il faudrait plus d'exemples no_helmet, des images plus grandes ou des caméras plus proches, et le garder comme aide au superviseur, pas comme seule sécurité |
     """)
     return
 
