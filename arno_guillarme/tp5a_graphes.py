@@ -476,9 +476,16 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Le GCN fait 81,7 %, environ 9 points de plus que la meilleure baseline (72,9 %) et 25 de plus que le MLP, qui
+       a les mêmes mots mais pas le graphe. Combiner les mots et les liens marche mieux que chacun seul.
+    2. Non, le GAT fait 81,4 %, pareil que le GCN. Sur Cora presque tous les voisins sont du même thème, donc leur
+       donner le même poids suffit. L'attention servirait dans un graphe où certains voisins sont trompeurs, ou dans
+       un réseau social où certains voisins comptent plus que d'autres.
+    3. J'obtiens environ 68 % avec 1 couche, 81 % avec 2, 65 % avec 4 et 32 % avec 8. Avec 1 couche chaque article
+       ne voit que ses voisins directs, environ 4 en moyenne, c'est peu. Avec 8 couches on moyenne sur un voisinage
+       si grand que tous les articles finissent par se ressembler (le sur-lissage de l'étape 1), et le réseau est
+       plus dur à entraîner. Je n'ai fait qu'un essai par profondeur, il faudrait plusieurs graines avant de
+       conclure.
     """)
     return
 
@@ -518,8 +525,13 @@ def _(mo):
 def _(np):
     def recommander(embeddings, noeud, k, deja_lies):
         """Indices des k nœuds les plus similaires à `noeud`, hors lui-même et hors `deja_lies`."""
-        # TODO 3
-        raise NotImplementedError("À compléter")
+        E = np.asarray(embeddings, dtype=float)
+        normes = np.linalg.norm(E, axis=1)
+        normes[normes == 0] = 1.0  # au cas où un vecteur est nul
+        sims = (E @ E[noeud]) / (normes * normes[noeud])
+        sims[noeud] = -np.inf
+        sims[list(deja_lies)] = -np.inf
+        return np.argsort(-sims)[:k]
     return (recommander,)
 
 
@@ -594,7 +606,18 @@ def _(mo):
     3. Transposez à un site de commerce en ligne : que seraient les nœuds, les arêtes, les caractéristiques, et
        qu'est-ce qu'une « citation cachée » ?
 
-    ...
+    Mes réponses
+
+    1. Je pensais que le GCN entraîné gagnerait, mais c'est le moins bon (17,0 %). Ce sont les mots propagés deux
+       fois qui gagnent, avec 52,4 % des citations cachées retrouvées dans les 20 premières, sans aucun
+       entraînement. Les liens seuls font 40,4 % et les mots seuls 24,8 %.
+    2. Le GCN a appris à séparer 7 thèmes. Sa couche cachée garde surtout le thème de l'article et jette le reste.
+       Or pour recommander une citation il faut distinguer deux articles du même thème. Dans l'embedding du GCN ils
+       se ressemblent tous, donc il ne sait pas lequel proposer.
+    3. Sur un site de vente, les nœuds seraient les produits, les arêtes relieraient les produits achetés ensemble
+       ou vus dans la même session, et les caractéristiques seraient la description, la catégorie et le prix. Une
+       citation cachée, ce serait un vrai achat qu'on retire des données pour voir si le système l'aurait
+       recommandé.
     """)
     return
 
@@ -626,11 +649,11 @@ def _(mo):
     mo.md(r"""
     | Rubrique | Classer des articles avec 140 étiquettes | Recommander des citations |
     |---|---|---|
-    | Baselines classiques et leurs scores | ... | ... |
-    | Méthode retenue et pourquoi | ... | ... |
-    | Score obtenu | ... | ... |
-    | Le deep learning est-il justifié ? | ... | ... |
-    | Limite principale pour un graphe industriel (millions de nœuds, nouveaux nœuds chaque jour) | ... | ... |
+    | Baselines classiques et leurs scores | Régression logistique sur les mots 59,2 %, propagation d'étiquettes 72,9 % (test) | Mots seuls 24,8 %, lignes d'adjacence 40,4 % (citation retrouvée dans les 20 premières) |
+    | Méthode retenue et pourquoi | GCN à 2 couches, il combine mots et liens, aussi bon que GAT et plus simple | Mots propagés deux fois, sans apprentissage, le meilleur score, sans entraînement |
+    | Score obtenu | 81,7 % d'accuracy test (de 81,5 à 82,0 sur 3 essais) | 52,4 % des 500 citations cachées retrouvées dans le top 20 |
+    | Le deep learning est-il justifié ? | Oui, 9 points de plus que la meilleure baseline avec seulement 140 étiquettes | Pas le GCN entraîné sur les thèmes (17 %). Il faudrait l'entraîner sur la recommandation elle-même |
+    | Limite principale pour un graphe industriel (millions de nœuds, nouveaux nœuds chaque jour) | La matrice N x N ne tient pas en mémoire, il faut échantillonner les voisins, et un nouveau nœud oblige à recalculer | Même problème de taille, et un nouvel article sans citation n'a que ses mots |
 
     ### Pour aller plus loin (si vous avez terminé)
 
