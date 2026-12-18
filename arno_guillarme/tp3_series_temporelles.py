@@ -512,8 +512,8 @@ def _(nn, torch):
 
         def forward(self, x):  # x : (lot, canaux, temps)
             """Convolution qui conserve la longueur et ne regarde jamais le futur."""
-            # TODO 4
-            raise NotImplementedError("À compléter")
+            x = torch.nn.functional.pad(x, (self.marge, 0))  # zéros à gauche seulement
+            return self.conv(x)
     return (ConvCausale,)
 
 
@@ -573,8 +573,7 @@ def _(mo):
 @app.function
 def decouper_en_patches(x, taille, pas):
     """(lot, longueur) -> (lot, n_patches, taille)."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    return x.unfold(1, taille, pas)
 
 
 @app.cell(hide_code=True)
@@ -634,8 +633,8 @@ def _(nn):
 
         def forward(self, x):  # x : (lot, longueur)
             """Le modèle interne prédit des écarts par rapport à la dernière valeur observée."""
-            # TODO 6
-            raise NotImplementedError("À compléter")
+            dernier = x[:, -1:]
+            return self.modele(x - dernier) + dernier
     return (PrevisionNormalisee,)
 
 
@@ -660,7 +659,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(mo):
-    cfg_norm = mo.ui.checkbox(value=False, label="Normalisation par fenêtre (TODO 6)")
+    cfg_norm = mo.ui.checkbox(value=True, label="Normalisation par fenêtre (TODO 6)")
     cfg_epoques = mo.ui.slider(2, 12, value=6, label="Époques", show_value=True)
     bouton_prevision = mo.ui.run_button(label="Entraîner LSTM, TCN et PatchTST")
     mo.vstack([mo.hstack([cfg_norm, cfg_epoques], justify="start", gap=2), bouton_prevision])
@@ -784,9 +783,15 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Sans normalisation par fenêtre, non. Les trois réseaux font moins bien que la naïve (1,27 °C), entre 1,47 et
+       2,09 °C. Avec la normalisation ils passent tous devant, autour de 1,19 °C. Le gain vient presque entièrement
+       du prétraitement, les trois architectures finissent à moins de 0,02 °C d'écart. C'est le niveau qui dérive,
+       vu à l'étape 2.
+    2. Le meilleur reste la Ridge, 1,15 °C, avec 2 328 paramètres et un entraînement court. Les réseaux ont de 8 à
+       37 fois plus de paramètres et font quand même un peu moins bien.
+    3. Non, PatchTST n'est pas meilleur. Il est le moins bon sans normalisation et à égalité avec. Il a 85 000
+       paramètres pour environ 8 500 fenêtres d'une seule série, c'est peu pour un Transformer. Il pourrait gagner
+       avec plus de données (plusieurs années ou plusieurs transformateurs), un horizon plus long et les 7 canaux.
     """)
     return
 
@@ -917,8 +922,13 @@ def _(mo):
 def _(torch):
     def erreur_reconstruction(modele, X):
         """Une erreur quadratique moyenne par fenêtre : tableau numpy de forme (N,)."""
-        # TODO 7
-        raise NotImplementedError("À compléter")
+        params = list(modele.parameters())
+        appareil = params[0].device if params else torch.device("cpu")  # un modèle peut ne pas avoir de poids
+        x = torch.as_tensor(X, dtype=torch.float32).to(appareil)
+        modele.eval()
+        with torch.no_grad():
+            rec = modele(x)
+        return ((rec - x) ** 2).mean(dim=(1, 2)).cpu().numpy()
     return (erreur_reconstruction,)
 
 
@@ -949,8 +959,12 @@ def _(mo):
 def _(np):
     def precision_rappel(scores, etiquettes, seuil):
         """Renvoie (precision, rappel) pour les alertes scores > seuil."""
-        # TODO 8
-        raise NotImplementedError("À compléter")
+        alertes = np.asarray(scores) > seuil
+        vrai = np.asarray(etiquettes) == 1
+        tp_ = int(np.sum(alertes & vrai))
+        precision = tp_ / alertes.sum() if alertes.sum() > 0 else 0.0
+        rappel = tp_ / vrai.sum() if vrai.sum() > 0 else 0.0
+        return float(precision), float(rappel)
     return (precision_rappel,)
 
 
@@ -1027,9 +1041,9 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(mo):
-    cout_alerte = mo.ui.slider(1, 50, value=5, label="Coût d'une fausse alerte (déplacement d'un technicien)", show_value=True)
+    cout_alerte = mo.ui.slider(1, 50, value=2, label="Coût d'une fausse alerte (déplacement d'un technicien)", show_value=True)
     cout_oubli = mo.ui.slider(1, 500, value=100, label="Coût d'une anomalie non détectée (panne)", show_value=True)
-    seuil_centile = mo.ui.slider(50, 99, value=85, label="Seuil d'alerte (centile des scores de validation)", show_value=True)
+    seuil_centile = mo.ui.slider(50, 99, value=51, label="Seuil d'alerte (centile des scores de validation)", show_value=True)
     mo.vstack([cout_alerte, cout_oubli, seuil_centile])
     return cout_alerte, cout_oubli, seuil_centile
 
@@ -1134,7 +1148,21 @@ def _(mo):
        cas, que faudrait-il prévoir pour un système qui reste en service plusieurs mois ?
     3. Quels types d'anomalies injectées sont les plus difficiles à détecter, et pourquoi ?
 
-    ...
+    Mes réponses
+
+    1. Avec une panne 50 fois plus chère qu'un déplacement, le coût en validation est le plus bas au centile 51. On
+       préfère se déplacer pour rien plutôt que rater une panne. Avec ce seuil j'ai 64 fausses alertes et 8
+       anomalies manquées en validation. Si l'équipe ne peut traiter que deux alertes par semaine, ça fait environ
+       34 alertes sur les 4 mois de test, donc à peu près 14 % des fenêtres. Il faudrait monter vers le centile 85
+       et accepter de rater plus d'anomalies.
+    2. Non. Sur le test j'ai 54 fausses alertes et 16 oublis, donc deux fois plus d'oublis qu'en validation. Je
+       l'avais aussi vu en essayant le centile 85 (46 oublis en validation, 50 sur le test). Les scores du test sont
+       plus bas en général, donc le même seuil déclenche moins. Pour un système qui tourne des mois il faudrait
+       surveiller les scores et recalculer le seuil régulièrement, voire réentraîner l'autoencodeur.
+    3. Les plus difficiles sont les capteurs figés. Une valeur constante est facile à reconstruire pour
+       l'autoencodeur, donc leur score reste aussi bas que celui des fenêtres normales. Les pics brefs sont aussi
+       durs, car l'erreur est diluée sur toute la fenêtre. Les dérives sont les plus faciles, elles passent
+       au-dessus du seuil.
     """)
     return
 
