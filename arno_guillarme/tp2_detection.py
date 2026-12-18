@@ -519,8 +519,13 @@ def _(mo):
 def _(cv2, np):
     def boites_depuis_masque(masque, aire_min):
         """Une boîte [x1, y1, x2, y2] par composante connexe d'au moins aire_min pixels."""
-        # TODO 3
-        raise NotImplementedError("À compléter")
+        n, _etiq, stats, _centres = cv2.connectedComponentsWithStats(masque.astype(np.uint8))
+        boites = []
+        for i in range(1, n):  # la ligne 0 c'est le fond
+            x, y, l, h, aire = stats[i]
+            if aire >= aire_min:
+                boites.append([int(x), int(y), int(x + l), int(y + h)])
+        return boites
     return (boites_depuis_masque,)
 
 
@@ -555,8 +560,25 @@ def _(mo):
 @app.function
 def evaluer_detections(predictions, verites, seuil_iou=0.5):
     """predictions : liste de (boite, score) ; verites : liste de boîtes. Renvoie tp, fp, fn, precision, rappel."""
-    # TODO 4
-    raise NotImplementedError("À compléter")
+    preds = sorted(predictions, key=lambda p: p[1], reverse=True)
+    associee = [False] * len(verites)
+    tp = fp = 0
+    for boite, _score in preds:
+        meilleure, j_best = 0.0, -1
+        for j, v in enumerate(verites):
+            if not associee[j]:
+                val = iou(boite, v)
+                if val > meilleure:
+                    meilleure, j_best = val, j
+        if j_best >= 0 and meilleure >= seuil_iou:
+            tp += 1
+            associee[j_best] = True
+        else:
+            fp += 1
+    fn = len(verites) - sum(associee)
+    precision = tp / (tp + fp) if tp + fp > 0 else 0.0
+    rappel = tp / (tp + fn) if tp + fn > 0 else 0.0
+    return {"tp": tp, "fp": fp, "fn": fn, "precision": precision, "rappel": rappel}
 
 
 @app.cell(hide_code=True)
@@ -699,8 +721,12 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. J'ai gardé les réglages par défaut. Sur la validation la précision est de 34 % mais le rappel de seulement
+       6,6 %. Sur l'image d'exemple les deux casques jaunes sont trouvés, mais la baseline rate tous les casques
+       blancs, bleus ou rouges, qui sont la majorité. Les fausses alertes viennent d'objets jaunes ou orange de la
+       bonne taille, comme des gilets, des gants ou des engins.
+    2. Non. Elle cherche une couleur, donc elle ne peut trouver que quelque chose qui est là. Pour voir une absence
+       de casque il faudrait d'abord trouver les têtes, et une règle de couleur ne sait pas le faire.
     """)
     return
 
@@ -823,9 +849,17 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Les mieux détectées sont Person et goggles (AP 0,88), puis vest et forklift. Ce sont des classes avec
+       beaucoup d'exemples ou de gros objets. Les moins bien détectées sont no_goggle (0,06) et no_helmet (0,45).
+       Elles ont peu d'exemples et de petites boîtes, et en plus c'est une absence, donc dur à voir.
+    2. Le mAP moyen sur les seuils d'IoU de 0,5 à 0,95 est plus bas, car plus on exige une boîte précise, moins il y
+       a de détections justes. L'écart est le plus grand pour goggles (0,88 contre 0,40), puis gloves et helmet. Ce
+       sont les plus petits objets, et sur une petite boîte quelques pixels de décalage suffisent à faire chuter
+       l'IoU.
+    3. Mon fine-tuning court a pris une dizaine de secondes (210 images, 2 époques, 320 px) et a peu appris (mAP
+       0,13). Le modèle fourni a vu 3 fois plus d'images, 10 fois plus d'époques et des images plus grandes, soit
+       environ 56 fois plus de calcul. Ça ferait environ 12 minutes sur mon Mac, et le TD annonce 50 minutes sur la
+       machine de l'école. Pour un vrai entraînement il faut un GPU, ou au moins lancer les calculs la nuit.
     """)
     return
 
@@ -865,8 +899,23 @@ def _(mo):
 @app.function
 def courbe_seuils(predictions_par_image, verites_par_image, seuils):
     """Précision, rappel et F1 cumulés sur toutes les images, pour chaque seuil de confiance."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    res = {"seuil": [], "precision": [], "rappel": [], "f1": []}
+    for s in seuils:
+        tp = fp = fn = 0
+        for preds, verites in zip(predictions_par_image, verites_par_image):
+            gardees = [(b, sc) for b, sc in preds if sc >= s]
+            r = evaluer_detections(gardees, verites)
+            tp += r["tp"]
+            fp += r["fp"]
+            fn += r["fn"]
+        p = tp / (tp + fp) if tp + fp > 0 else 0.0
+        r = tp / (tp + fn) if tp + fn > 0 else 0.0
+        f1 = 2 * p * r / (p + r) if p + r > 0 else 0.0
+        res["seuil"].append(s)
+        res["precision"].append(p)
+        res["rappel"].append(r)
+        res["f1"].append(f1)
+    return res
 
 
 @app.cell(hide_code=True)
@@ -950,7 +999,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(mo):
-    seuil_choisi = mo.ui.slider(0.05, 0.95, step=0.05, value=0.5, label="Seuil retenu", show_value=True)
+    seuil_choisi = mo.ui.slider(0.05, 0.95, step=0.05, value=0.15, label="Seuil retenu", show_value=True)
     seuil_choisi
     return (seuil_choisi,)
 
@@ -1044,9 +1093,20 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Je retiens 0,15. Le meilleur F1 est à 0,35, mais pour la sécurité un oubli peut coûter un accident alors
+       qu'une fausse alerte coûte un coup d'œil. Je privilégie donc le rappel. Il bouge peu entre 0,15 et 0,35
+       (environ 42 %), et en dessous de 0,15 la précision baisse (55 % à 0,10) pour peu de casques en plus. À 0,15
+       j'ai 42 % de rappel et 65 % de précision en validation.
+    2. Sur le test j'obtiens 66 % de précision et 49 % de rappel. C'est un peu mieux que prévu, mais il n'y a que 71
+       personnes sans casque dans la validation, donc l'écart reste dans l'incertitude (environ 7 points sur le
+       test). Le plus important, c'est qu'on rate à peu près une personne sans casque sur deux. Pour helmet j'ai
+       pris son meilleur seuil, 0,35. Sur le test il fait 88 % de précision et 66 % de rappel, contre 25 % et 6 %
+       pour la baseline couleur. La cellule du test a aussi tourné une fois au seuil par défaut (0,5) avant que je
+       règle 0,35, et je n'ai pas changé de seuil après l'avoir vu.
+    3. Les oublis sont surtout des personnes minuscules, vues de loin ou d'en haut, dont le modèle ne voit pas la
+       tête. Une boîte un peu décalée compte aussi comme un oubli plus une fausse alerte. Dans les fausses alertes
+       il y a deux boîtes sur la même tête, et un ouvrier au fond d'une tranchée dont on ne voit pas bien s'il a un
+       casque. C'est peut-être une erreur d'annotation.
     """)
     return
 
