@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.1"
+__generated_with = "0.25.0"
 app = marimo.App(
     width="medium",
     app_title="TD 1 - Vision avancée et transfer learning",
@@ -453,16 +453,25 @@ def _(mo):
     return
 
 
-@app.function
-def retirer_tete(modele):
-    """Remplace la couche de classification par nn.Identity() et renvoie le modèle."""
-    # TODO 1 : trouvez la tête de classification et remplacez-la par nn.Identity().
-    # La même fonction doit marcher pour les trois modèles.
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(nn):
+    def retirer_tete(modele):
+        """Remplace la couche de classification par nn.Identity() et renvoie le modèle."""
+        # resnet : fc / efficientnet : classifier / deit (timm) : head
+        if hasattr(modele, "fc"):
+            modele.fc = nn.Identity()
+        elif hasattr(modele, "classifier"):
+            modele.classifier = nn.Identity()
+        elif hasattr(modele, "head"):
+            modele.head = nn.Identity()
+        else:
+            raise ValueError("je ne trouve pas la tête de ce modèle")
+        return modele
+    return (retirer_tete,)
 
 
 @app.cell(hide_code=True)
-def _(mo, tests, tp):
+def _(mo, retirer_tete, tests, tp):
     ok_todo1, _affichage = tp.verifier(tests.tests_retirer_tete(retirer_tete), mo)
     _affichage
     return (ok_todo1,)
@@ -486,7 +495,18 @@ def _(mo):
 
 
 @app.cell
-def _(bouton_embeddings, img_tr, img_va, mo, ok_todo1, time, tp, y_tr, y_va):
+def _(
+    bouton_embeddings,
+    img_tr,
+    img_va,
+    mo,
+    ok_todo1,
+    retirer_tete,
+    time,
+    tp,
+    y_tr,
+    y_va,
+):
     tp.bloquer_si(not ok_todo1, mo, "Terminez le TODO 1 pour débloquer cette étape.")
     _noms = ["resnet18", "efficientnet_b0", "deit_tiny"]
     _caches = {n: tp.charger_cache(f"tp1_emb_va_{n}") for n in _noms}
@@ -563,8 +583,12 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. EfficientNet-B0 donne les meilleurs embeddings, 94,6 % en validation, devant ResNet-18 et DeiT-tiny (92,4 et
+       91,4 %). Pourtant il a presque trois fois moins de paramètres que ResNet-18. Avec seulement 370 images de
+       validation les trois restent assez proches, seul l'écart avec DeiT commence à compter.
+    2. Sur mon Mac (GPU intégré) les trois prennent moins de 5 ms par image, donc je prendrais EfficientNet-B0. Sur
+       un PC sans GPU ce serait différent, à l'étape 2 il était plus lent que ResNet-18 (environ 200 ms contre 6
+       ms). Là je prendrais plutôt ResNet-18.
     """)
     return
 
@@ -592,14 +616,19 @@ def _(mo):
 
 
 @app.cell
-def _():
+def _(np):
     from skimage.feature import hog
 
     def descripteurs_classiques(image):
         """image : PIL.Image -> vecteur numpy de longueur 1812 (HOG + histogrammes de couleur)."""
-        # TODO 2
-        raise NotImplementedError("À compléter")
-
+        img = np.asarray(image.convert("RGB").resize((128, 128)))
+        gris = img.mean(axis=2) / 255.0  # niveaux de gris entre 0 et 1
+        f_hog = hog(gris, orientations=9, pixels_per_cell=(16, 16), cells_per_block=(2, 2))
+        histos = []
+        for c in range(3):
+            h, _ = np.histogram(img[:, :, c], bins=16, range=(0, 256))
+            histos.append(h / h.sum())
+        return np.concatenate([f_hog] + histos)
     return (descripteurs_classiques,)
 
 
@@ -653,7 +682,7 @@ def _(
 def _(mo, resultat_classique, resultats_fe, tp):
     tableau_comparatif = [resultat_classique] + list(resultats_fe)
     mo.vstack([mo.md(f"Hasard : {1 / 37:.1%} (37 classes)."), tp.tableau(tableau_comparatif, mo)])
-    return
+    return (tableau_comparatif,)
 
 
 @app.cell(hide_code=True)
@@ -674,9 +703,14 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. L'écart est en faveur du deep learning. La baseline HOG + couleur + SVM fait 15,7 %, les embeddings entre 91
+       et 95 %. Elle est un peu plus rapide, mais l'écart de précision compte plus.
+    2. Je pense que non. Le HOG ne garde que des contours grossiers et l'histogramme de couleur ne dit rien de la
+       forme. Deux races de même couleur, comme deux chats gris, auront presque le même descripteur. Je m'attends
+       donc à des confusions entre races de même couleur et de même silhouette.
+    3. Par exemple trier des pièces sur un tapis roulant, avec un fond uni, un éclairage fixe et des pièces qui se
+       reconnaissent à leur forme ou à leur couleur (vis, écrou, rondelle). Là des contours et une couleur
+       suffisent, et un SVM est rapide et facile à expliquer.
     """)
     return
 
