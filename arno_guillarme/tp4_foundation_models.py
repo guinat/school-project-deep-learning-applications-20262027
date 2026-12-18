@@ -1093,12 +1093,41 @@ def _(
 
 
 @app.cell
+def _(alphas, alphas_cumules, betas, gen_classe, mo, ok_todo6, torch, tp):
+    # comparaison g = 0, 2 et 5 sur la même classe et avec la même graine (6 images chacune)
+    tp.bloquer_si(not ok_todo6, mo, "Terminez le TODO 6.")
+    _unet = tp.charger_unet_fourni()
+    _n = 6
+    _images, _titres = [], []
+    for _g in (0, 2, 5):
+        torch.manual_seed(3)
+        _classe = torch.full((_n,), tp.FASHION_CLASSES.index(gen_classe.value))
+        _sans = torch.full((_n,), 10)
+        _x = torch.randn(_n, 1, 32, 32)
+        with torch.no_grad():
+            for _t in range(len(betas) - 1, -1, -1):
+                _tt = torch.full((_n,), _t)
+                _eps_sans = _unet(_x, _tt, _sans)
+                _eps = _eps_sans + _g * (_unet(_x, _tt, _classe) - _eps_sans)
+                _x = etape_debruitage(_x, _t, _eps, betas, alphas, alphas_cumules, torch.randn_like(_x))
+        _images += [i[0].clamp(-1, 1).numpy() for i in _x]
+        _titres += [f"g = {_g}"] * _n
+    mo.vstack([mo.md(f"**{gen_classe.value} : une ligne par valeur de g (même graine)**"),
+               tp.grille(_images, _titres, n_col=6, taille=1.4, cmap="gray")])
+    return
+
+
+@app.cell
 def _(mo):
     mo.md(r"""
     **Votre réponse :** comparez $g = 0$, $g = 2$ et $g = 5$ pour la même classe. Que gagne-t-on et que
     perd-on quand $g$ augmente ? Les 12 images sont-elles identiques ? D'où vient leur diversité ?
 
-    ...
+    J'ai comparé dans une cellule de test sur la classe basket, avec la même graine. À g = 0 la classe est ignorée
+    et on obtient des vêtements au hasard. À g = 2 ce sont bien des baskets, assez variées. À g = 5 ce sont encore
+    des baskets, mais plus bruitées et plus semblables entre elles. Plus g est grand, plus la condition est
+    respectée, mais on perd en diversité et en qualité. Les 12 images ne sont pas identiques grâce au bruit de
+    départ, différent pour chaque image, et au bruit ajouté à chaque étape.
     """)
     return
 
@@ -1135,13 +1164,13 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Retrouver dans une banque d'images de chantier les situations décrites par un responsable sécurité |
-    | Baseline classique et son score | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu | ... |
-    | Coût (annotation, entraînement, inférence, matériel) | ... |
-    | Principaux cas d'échec | ... |
-    | Le foundation model est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score | La recherche par histogrammes de couleur retrouve les couleurs, pas le contenu. En classification avec 20 exemples par classe, pixels + couleur + SVM fait environ 75 % |
+    | Modèle retenu et pourquoi | CLIP tel quel, sans aucune annotation, et une sonde linéaire si on a quelques exemples |
+    | Métrique principale et score obtenu | Précision à 10 de 1,0 pour le casque et le gilet, 0,2 pour « sans casque ». Zéro-shot sur les vignettes 92,0 % |
+    | Coût (annotation, entraînement, inférence, matériel) | Ni annotation ni entraînement. On encode les images une fois, ensuite une requête est rapide. Le modèle fait 600 Mo et tourne sur CPU |
+    | Principaux cas d'échec | Les négations (« sans casque »), les petits objets, les notions qu'on ne trouve pas sur le web |
+    | Le foundation model est-il justifié ici ? | Oui, les images n'ont pas de légendes et la recherche marche sans entraînement |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Oui pour aider un responsable sécurité à fouiller des archives. Non pour détecter l'absence d'équipement, la négation ne marche pas, il faudrait un détecteur comme au TD 2 |
     """)
     return
 
@@ -1164,7 +1193,18 @@ def _(mo):
     et ce qui ne se compare pas. Dans quel cas partiriez-vous d'un foundation model, dans quel cas d'un modèle
     spécialisé ?
 
-    ...
+    Pour les annotations, le YOLO du TD 2 a demandé 700 images et environ 10 000 boîtes dessinées à la main. CLIP
+    n'en demande aucune, et avec 2 exemples par classe la sonde dépasse déjà 90 %. Pour le temps, il faut environ 50
+    minutes de calcul pour le YOLO fourni, contre quelques secondes pour encoder les vignettes avec CLIP. Pour la
+    qualité, CLIP fait 92 % pour nommer un objet parmi 5, et YOLO a un mAP de 0,67 et trouve 49 % des personnes sans
+    casque.
+
+    Ces scores ne se comparent pas directement. YOLO doit trouver où sont les objets dans toute l'image, parmi une
+    dizaine de classes dont des absences, alors que CLIP nomme un objet déjà découpé. Ce qui se compare, c'est le
+    coût d'annotation et le temps pour avoir un premier système. Je partirais d'un foundation model pour démarrer
+    vite ou chercher dans des archives sans annotations. Je prendrais un modèle spécialisé pour localiser
+    précisément, détecter des absences ou de petits objets, quand il faut garantir des performances et qu'on peut
+    payer l'annotation.
     """)
     return
 
