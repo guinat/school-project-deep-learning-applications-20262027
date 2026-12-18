@@ -585,8 +585,8 @@ def _(mo):
 @app.function
 def cibles_dqn(recompenses, q_suivants, termines, gamma):
     """Cibles de régression de DQN, une par transition, sans gradient."""
-    # TODO 3
-    raise NotImplementedError("À compléter")
+    max_suivant = q_suivants.max(dim=1).values
+    return (recompenses + gamma * (1 - termines) * max_suivant).detach()
 
 
 @app.cell(hide_code=True)
@@ -736,7 +736,19 @@ def _(mo):
     3. Si vous n'aviez lancé qu'un seul essai, qu'auriez-vous conclu ? Que faut-il exiger d'un résultat publié
        en apprentissage par renforcement ?
 
-    ...
+    Mes réponses
+
+    1. Non. Les scores montent et redescendent d'une évaluation à l'autre. L'essai 1 monte à 500 vers 25 000 pas
+       puis redescend avant de finir à 500, l'essai 2 reste vers 150 presque tout le temps, touche 500 puis retombe
+       à la fin, et l'essai 3 ne décolle qu'après 22 500 pas. C'est différent d'une courbe de perte en supervisé,
+       qui évolue de façon plus régulière.
+    2. À 20 000 pas les trois essais sont vers 120 à 170. À 25 000 pas on a 500, 140 et 365. On garde le meilleur
+       réseau car le dernier peut tomber dans un creux, comme l'essai 2 qui finit à 143. On le remesure sur d'autres
+       épisodes car son score sur les épisodes qui ont servi à le choisir est optimiste, comme quand on règle sur la
+       validation et qu'on mesure sur le test.
+    3. Avec l'essai 1 ou 3 seul j'aurais dit que DQN marche bien, avec l'essai 2 seul qu'il ne marche pas. Un
+       résultat publié doit donc donner plusieurs essais avec la moyenne et l'écart, et dire comment le réseau final
+       a été choisi.
     """)
     return
 
@@ -900,7 +912,18 @@ def _(mo):
     3. Une des lignes du tableau n'a demandé aucune interaction et aucun entraînement. Pourquoi ne s'en
        contente-t-on pas toujours ?
 
-    ...
+    Mes réponses
+
+    1. Pour le score final, la règle avec anticipation, DQN avec son meilleur réseau et PPO font tous 500, devant le
+       Q-learning (145) et le hasard (22). Pour la régularité, PPO fait 500 sur les 3 essais, alors que le dernier
+       réseau de DQN va de 140 à 500. Pour les interactions, les règles n'en demandent aucune, DQN et PPO 30 000 pas
+       et la table 60 000. Parmi les méthodes qui apprennent, PPO est le meilleur compromis.
+    2. Les deux tiennent le mât, mais pas pareil. Avec PPO il reste presque vertical, avec DQN il penche un peu et
+       corrige plus. Le chariot reste à peu près au centre sur les 200 pas que je vois, mais la récompense ne le
+       demandait pas. Elle donne +1 par pas tant que le mât tient et que le chariot reste sur le rail.
+    3. La règle fait 500 sans entraînement, mais il a fallu connaître la physique et régler k. Dans des problèmes
+       réels on ne sait souvent pas écrire une telle règle, alors que l'apprentissage a seulement besoin d'une
+       récompense et d'un simulateur.
     """)
     return
 
@@ -993,7 +1016,12 @@ def _(mo):
     (indice : que sait la règle d'une ligne ?). Quel risque prend-on quand on modifie la récompense pour
     guider l'agent ?
 
-    ...
+    Avec 30 000 pas, PPO n'a atteint le sommet dans aucun des 153 épisodes, alors que la règle « pousser dans le
+    sens de la vitesse » y arrive en 101 pas. La règle sait qu'il faut prendre de l'élan. On pourrait donner un
+    petit bonus quand la voiture va plus vite ou monte plus haut que son record, pour que l'agent ait un signal à
+    chaque pas. Le risque, c'est que l'agent cherche le bonus au lieu du vrai but, par exemple se balancer dans la
+    vallée sans aller au sommet. Il faut que le bonus ne change pas la meilleure stratégie, et vérifier ce que fait
+    l'agent.
     """)
     return
 
@@ -1012,13 +1040,13 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème | Maintenir un système en équilibre par une suite de décisions |
-    | Baselines sans apprentissage et leurs scores | ... |
-    | Baseline classique (table) et son score | ... |
-    | Méthode profonde retenue et pourquoi | ... |
-    | Régularité d'un essai à l'autre | ... |
-    | Le deep learning est-il justifié sur CartPole ? | ... |
-    | Dans quelle situation le serait-il clairement ? | ... |
-    | Trois questions à poser avant de proposer du renforcement à un client | ... |
+    | Baselines sans apprentissage et leurs scores | Hasard 22, pousser du côté où le mât penche 44, règle avec anticipation 500 (le maximum) |
+    | Baseline classique (table) et son score | Q-learning tabulaire, 145 en moyenne (de 127 à 173) |
+    | Méthode profonde retenue et pourquoi | PPO, 500 sur les 3 essais, le plus régulier, sans avoir à choisir le meilleur réseau à la main comme pour DQN |
+    | Régularité d'un essai à l'autre | PPO 500 à chaque essai, le dernier réseau de DQN de 140 à 500, la table de 127 à 173 |
+    | Le deep learning est-il justifié sur CartPole ? | Non, une règle d'une ligne fait déjà 500 |
+    | Dans quelle situation le serait-il clairement ? | Quand on ne sait pas écrire la règle (grand état, images, dynamique inconnue), à condition d'avoir un simulateur |
+    | Trois questions à poser avant de proposer du renforcement à un client | A-t-on un simulateur fidèle ? Sait-on écrire une récompense qui mesure bien l'objectif ? Une règle métier ou une méthode classique ne suffit-elle pas déjà ? |
 
     ### Bilan de la journée
 
