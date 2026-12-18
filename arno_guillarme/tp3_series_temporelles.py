@@ -1181,14 +1181,14 @@ def _(mo):
     | Rubrique | Prévision de la température | Détection d'anomalies |
     |---|---|---|
     | Problème métier | Anticiper une surchauffe du transformateur | Alerter l'opérateur sur un comportement anormal |
-    | Baseline classique et son score | ... | ... |
-    | Modèle retenu et pourquoi | ... | ... |
-    | Métrique principale et score obtenu | ... | ... |
-    | Seuil ou réglage retenu, justification métier | ... | ... |
-    | Coût (entraînement, inférence, matériel) | ... | ... |
-    | Principaux cas d'échec | ... | ... |
-    | Le deep learning est-il justifié ici ? | ... | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... | ... |
+    | Baseline classique et son score | Naïve 1,27 °C, Ridge 1,15 °C (MAE test) | Isolation Forest AP 0,31, ACP AP 0,45 (test) |
+    | Modèle retenu et pourquoi | La Ridge, la meilleure MAE et rapide à entraîner | L'autoencodeur convolutif, la meilleure AP (0,57) |
+    | Métrique principale et score obtenu | MAE test 1,15 °C sur 24 h (meilleur réseau, le TCN normalisé à 1,19 °C) | AP 0,57 sur 237 fenêtres |
+    | Seuil ou réglage retenu, justification métier | Normalisation par fenêtre indispensable pour les réseaux | Centile 51 des scores de validation, car une panne coûte 50 fois un déplacement. Sur le test, précision 45 % et rappel 73 % |
+    | Coût (entraînement, inférence, matériel) | Négligeable pour la Ridge, quelques secondes par réseau | Quelques secondes d'entraînement, un CPU suffit |
+    | Principaux cas d'échec | Le niveau qui dérive entre l'entraînement et le test | Capteurs figés et pics brefs ratés, scores qui changent d'une période à l'autre |
+    | Le deep learning est-il justifié ici ? | Non, la Ridge fait mieux pour moins cher | Oui, l'AP gagne 0,13 sur l'ACP |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Presque, à condition de la réentraîner régulièrement et de la tester sur d'autres transformateurs | Non, les anomalies sont simulées et le seuil ne tient pas d'une période à l'autre |
     """)
     return
 
@@ -1211,7 +1211,15 @@ def _(mo):
     classique a-t-elle fait jeu égal ou mieux ? Proposez une règle pratique pour décider, au début d'un
     projet, s'il faut investir dans un réseau de neurones.
 
-    ...
+    Sur les images le deep learning fait mieux. Au TD 1 la baseline fait 10 % contre 81 %, et au TD 2 la règle de
+    couleur trouve 7 % des casques et ne voit pas leur absence. Il gagne aussi pour les anomalies sur plusieurs
+    capteurs (AP 0,57 contre 0,45). Par contre, pour prévoir une seule série de température, la Ridge bat les trois
+    réseaux.
+
+    Ma règle, c'est de commencer par une baseline simple et de regarder les données. Si des descripteurs simples
+    suffisent (une série, des données en tableau, peu d'exemples), je reste en classique. Si les données sont brutes
+    et complexes, comme des images ou plusieurs capteurs, et qu'on a un modèle pré-entraîné ou assez de données,
+    j'essaie un réseau. Je ne le garde que s'il bat la baseline de plus que l'incertitude.
     """)
     return
 
