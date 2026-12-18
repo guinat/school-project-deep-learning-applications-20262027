@@ -1255,7 +1255,17 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(Image, classes, mo, modele_ft, ok_todo7, plt, televersement, tp):
+def _(
+    Image,
+    classes,
+    grad_cam,
+    mo,
+    modele_ft,
+    ok_todo7,
+    plt,
+    televersement,
+    tp,
+):
     import io as _io
 
     mo.stop(not televersement.value, mo.md("En attente d'une image."))
@@ -1279,13 +1289,36 @@ def _(Image, classes, mo, modele_ft, ok_todo7, plt, televersement, tp):
 
 
 @app.cell
+def _(Image, classes, mo, modele_ft, skdata, tp):
+    # mon test sans passer par le dépôt de fichier : un chat (chelsea), le café, l'astronaute
+    # et une photo de chantier du TD 2, qui ne contiennent aucun animal
+    _chantier = sorted((tp.DONNEES / "construction-ppe" / "images" / "test").glob("*.jpg"))[0]
+    _essais = {"chat (chelsea)": Image.fromarray(skdata.chelsea()), "café": Image.fromarray(skdata.coffee()),
+               "astronaute": Image.fromarray(skdata.astronaut()), "chantier": Image.open(_chantier).convert("RGB")}
+    _lignes = ["| Image | 1re race | 2e | 3e |", "|---|---|---|---|"]
+    for _nom, _im in _essais.items():
+        _x = tp.transformation(160)(_im)[None].to(tp.appareil())
+        _p = modele_ft(_x).softmax(-1)[0].detach().cpu().topk(3)
+        _lignes.append(f"| {_nom} | " + " | ".join(f"{classes[i]} ({v:.0%})" for v, i in zip(_p.values.tolist(), _p.indices.tolist())) + " |")
+    mo.md("\n".join(_lignes))
+    return
+
+
+@app.cell
 def _(mo):
     mo.md(r"""
     **Votre réponse :** sur une image qui n'est ni un chat ni un chien, que renvoie le modèle ? Ses probabilités,
     qui somment toujours à 100 % sur les 37 races, permettent-elles de le détecter ? En service, qu'est-ce qui
     différera des images de test (photos d'utilisateurs, appareils, cadrage) ?
 
-    ...
+    Le dépôt de fichier ne marche pas dans l'export, donc j'ai fait le test dans la cellule au-dessus. Sur le chat
+    il répond Abyssinian à 33 %, ce qui est plausible. Mais sur le café, l'astronaute et la photo de chantier il
+    donne quand même une race, et le chantier sort lui aussi à 33 % (Boxer), autant que le vrai chat. Les
+    probabilités font toujours 100 % sur les 37 races, donc elles ne permettent pas de repérer une image hors sujet.
+    Il faudrait un premier modèle qui dit chat, chien ou autre.
+
+    En service les photos seront prises au téléphone, floues, mal cadrées, avec plusieurs animaux ou des races
+    croisées. Le modèle n'a vu que des photos assez propres.
     """)
     return
 
@@ -1306,13 +1339,13 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Reconnaître la race d'un animal à partir d'une photo |
-    | Baseline classique et son score (test) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | ... |
-    | Coût (temps d'entraînement, temps d'inférence, matériel) | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test) | HOG + couleur + SVM, 9,7 % sur les 555 images de test |
+    | Modèle retenu et pourquoi | EfficientNet-B0 fine-tuné (3 étages dégelés, 4 époques), le meilleur de mes essais de fine-tuning en validation (79,5 %) |
+    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | Accuracy de 80,9 % ± 3,3 points |
+    | Coût (temps d'entraînement, temps d'inférence, matériel) | Une quinzaine de secondes d'entraînement et environ 5 ms par image sur mon Mac. Sur un CPU d'école ce serait plusieurs minutes |
+    | Principaux cas d'échec | Races qui se ressemblent (Basset et Beagle, Birman et Ragdoll), modèle qui regarde parfois le fond, aucune détection des images hors sujet |
+    | Le deep learning est-il justifié ici ? | Oui, 81 % contre 10 % pour la baseline |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Non. Il se trompe une fois sur cinq et ne rejette pas les images qui ne sont ni des chats ni des chiens. Il faudrait plus de données, un filtre hors sujet et un test sur de vraies photos d'utilisateurs. La feature extraction de l'étape 4 faisait mieux en validation, je la regarderais avant |
     """)
     return
 
@@ -1352,6 +1385,7 @@ def _(
     np,
     ok_todo1,
     ok_todo2,
+    retirer_tete,
     tp,
 ):
     tp.bloquer_si(not (ok_todo1 and ok_todo2), mo, "Terminez les TODO 1 et 2 d'abord.")
