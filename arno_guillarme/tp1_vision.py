@@ -743,8 +743,15 @@ def _(mo):
 @app.function
 def geler_backbone(modele, n_etages_degeles):
     """Gèle tout sauf les n derniers étages de modele.features et modele.classifier. Renvoie le modèle."""
-    # TODO 3
-    raise NotImplementedError("À compléter")
+    for p in modele.parameters():
+        p.requires_grad = False
+    if n_etages_degeles > 0:  # features[-0:] renverrait tout le réseau
+        for etage in modele.features[-n_etages_degeles:]:
+            for p in etage.parameters():
+                p.requires_grad = True
+    for p in modele.classifier.parameters():
+        p.requires_grad = True
+    return modele
 
 
 @app.cell(hide_code=True)
@@ -770,15 +777,22 @@ def _(mo):
     return
 
 
-@app.function
-def creer_optimiseur(modele, lr_tete, lr_backbone):
-    """Renvoie un AdamW avec un learning rate pour la tête et un autre pour le backbone dégelé."""
-    # TODO 4
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(torch):
+    def creer_optimiseur(modele, lr_tete, lr_backbone):
+        """Renvoie un AdamW avec un learning rate pour la tête et un autre pour le backbone dégelé."""
+        params_tete = list(modele.classifier.parameters())
+        ids_tete = {id(p) for p in params_tete}
+        params_backbone = [p for p in modele.parameters() if p.requires_grad and id(p) not in ids_tete]
+        groupes = [{"params": params_tete, "lr": lr_tete}]
+        if len(params_backbone) > 0:
+            groupes.append({"params": params_backbone, "lr": lr_backbone})
+        return torch.optim.AdamW(groupes, weight_decay=1e-4)
+    return (creer_optimiseur,)
 
 
 @app.cell(hide_code=True)
-def _(mo, ok_todo3, tests, tp):
+def _(creer_optimiseur, mo, ok_todo3, tests, tp):
     tp.bloquer_si(not ok_todo3, mo, "Terminez le TODO 3 d'abord.")
     ok_todo4, _affichage = tp.verifier(tests.tests_optimiseur(creer_optimiseur, geler_backbone), mo)
     _affichage
@@ -802,8 +816,17 @@ def _(mo):
 @app.function
 def entrainer_une_epoque(modele, chargeur, optimiseur, critere, appareil):
     """Entraîne le modèle sur un passage complet du chargeur. Renvoie la perte moyenne (float)."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    modele.train()
+    total, n = 0.0, 0
+    for x, y in chargeur:
+        x, y = x.to(appareil), y.to(appareil)
+        optimiseur.zero_grad()
+        perte = critere(modele(x), y)
+        perte.backward()
+        optimiseur.step()
+        total += perte.item() * len(y)  # on pondère par la taille du lot
+        n += len(y)
+    return total / n
 
 
 @app.cell(hide_code=True)
@@ -844,8 +867,8 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(mo):
-    cfg_blocs = mo.ui.slider(0, 4, value=2, label="Étages dégelés", show_value=True)
-    cfg_epoques = mo.ui.slider(1, 6, value=3, label="Époques", show_value=True)
+    cfg_blocs = mo.ui.slider(0, 4, value=3, label="Étages dégelés", show_value=True)
+    cfg_epoques = mo.ui.slider(1, 6, value=4, label="Époques", show_value=True)
     cfg_lr_tete = mo.ui.dropdown(["1e-2", "3e-3", "1e-3"], value="3e-3", label="LR tête")
     cfg_lr_backbone = mo.ui.dropdown(["1e-3", "3e-4", "1e-4", "3e-5"], value="3e-4", label="LR backbone")
     bouton_entrainement = mo.ui.run_button(label="Lancer le fine-tuning")
@@ -867,6 +890,7 @@ def _(
     cfg_lr_backbone,
     cfg_lr_tete,
     classes,
+    creer_optimiseur,
     img_tr,
     img_va,
     mo,
@@ -942,12 +966,20 @@ def _(mo):
 
     | Étages dégelés | Époques | LR tête | LR backbone | Accuracy de validation | Durée |
     |---|---|---|---|---|---|
-    | 0 | | | | | |
-    | | | | | | |
+    | 0 | 3 | 3e-3 | 3e-4 | 75,9 % | 11 s |
+    | 2 | 3 | 3e-3 | 3e-4 | 76,8 % | 10 s |
+    | 2 | 5 | 3e-3 | 3e-4 | 77,0 % | 15 s |
+    | 3 | 4 | 3e-3 | 3e-4 | 79,5 % | 16 s |
+
+    (durées mesurées sur mon Mac M4, avec le GPU intégré, donc bien plus court que sur le CPU de l'école)
 
     Conclusion (à résolution égale, dégeler des étages vaut-il son coût par rapport à la tête seule ? Les écarts
     dépassent-ils l'incertitude de mesure ? Comment le résultat se situe-t-il par rapport au meilleur score de
-    l'étape 4 ? Quelle configuration retenez-vous ?) : ...
+    l'étape 4 ? Quelle configuration retenez-vous ?) : dégeler 2 étages change peu le score (+ 1 point). Avec 3
+    étages et 4 époques je gagne 3,6 points sur la tête seule, mais avec 370 images l'incertitude est d'environ 4
+    points, donc ce n'est pas significatif. On reste en dessous des 94,6 % de l'étape 4, sûrement parce qu'on
+    travaille en 160 px avec peu d'époques et peu d'images par race. Je retiens quand même 3 étages et 4 époques, le
+    meilleur score en validation.
     """)
     return
 
@@ -993,17 +1025,7 @@ def _(bouton_test, classes, img_te, mo, modele_ft, np, tp, y_te):
 
 
 @app.cell(hide_code=True)
-def _(
-    descripteurs_classiques,
-    historique_ft,
-    img_te,
-    mo,
-    np,
-    pred_ft,
-    svm_classique,
-    tp,
-    y_te,
-):
+def _(descripteurs_classiques, historique_ft, img_te, mo, np, pred_ft, svm_classique, tp, y_te):
     _ds = tp.DatasetImages(img_te, y_te, transform=lambda x: x)
     _f_te = np.stack([descripteurs_classiques(_ds.image_brute(i)) for i in range(len(_ds))])
     _acc_classique = float(np.mean(svm_classique.predict(_f_te) == np.asarray(y_te)))
@@ -1033,8 +1055,13 @@ def _(mo):
 @app.function
 def paires_les_plus_confondues(matrice, noms, k=5):
     """matrice[i, j] = nombre d'images de classe i prédites j. Renvoie [(nom_i, nom_j, nombre), ...]."""
-    # TODO 6
-    raise NotImplementedError("À compléter")
+    paires = []
+    for i in range(len(noms)):
+        for j in range(len(noms)):
+            if i != j and matrice[i, j] > 0:
+                paires.append((noms[i], noms[j], int(matrice[i, j])))
+    paires.sort(key=lambda t: t[2], reverse=True)
+    return paires[:k]
 
 
 @app.cell(hide_code=True)
@@ -1069,7 +1096,14 @@ def _(mo):
     résolution, modèle) proposeriez-vous pour les réduire ? Elles seraient à évaluer sur la validation, puis sur
     un nouveau jeu de test.
 
-    ...
+    Oui, elles se comprennent. Basset Hound et Beagle ont le même pelage tricolore et les oreilles tombantes, de
+    face la différence se voit peu. Pareil pour Bengal et Egyptian Mau (deux chats tachetés) ou Birman et Ragdoll
+    (chats clairs aux yeux bleus). Les Pit Bull et les Staffordshire, je ne saurais pas les distinguer moi-même. Ça
+    confirme mon hypothèse de l'étape 5, les confusions se font entre races de même couleur et de même silhouette.
+
+    Pour faire mieux j'ajouterais des images pour ces races, je passerais en 224 px pour voir les détails, ou je
+    repartirais des embeddings de l'étape 4 qui marchaient mieux. Tout ça à comparer sur la validation avant de
+    refaire un test.
     """)
     return
 
@@ -1109,23 +1143,58 @@ def _(mo):
     return
 
 
-@app.function
-def grad_cam(modele, couche, image, classe=None):
-    """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
-    (par défaut, la classe prédite)."""
-    # TODO 7
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(torch):
+    def grad_cam(modele, couche, image, classe=None):
+        """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
+        (par défaut, la classe prédite)."""
+        stock = {}
+
+        def garder_grad(g):
+            stock["grad"] = g
+
+        def crochet(module, entree, sortie):
+            stock["act"] = sortie
+            sortie.register_hook(garder_grad)
+
+        h = couche.register_forward_hook(crochet)
+        modele.eval()
+        sortie = modele(image)
+        if classe is None:
+            classe = int(sortie.argmax(dim=1)[0])
+        modele.zero_grad()
+        sortie[0, classe].backward()
+        h.remove()
+
+        act = stock["act"][0].detach()      # (K, h, w)
+        grad = stock["grad"][0].detach()    # (K, h, w)
+        alpha = grad.mean(dim=(1, 2))       # moyenne du gradient sur les positions
+        carte = torch.relu((alpha[:, None, None] * act).sum(dim=0))
+        carte = (carte - carte.min()) / (carte.max() - carte.min() + 1e-8)
+        return carte.cpu().numpy()
+    return (grad_cam,)
 
 
 @app.cell(hide_code=True)
-def _(mo, tests, tp):
+def _(grad_cam, mo, tests, tp):
     ok_todo7, _affichage = tp.verifier(tests.tests_gradcam(grad_cam), mo)
     _affichage
     return (ok_todo7,)
 
 
 @app.cell
-def _(classes, ds_test_ft, mo, modele_ft, np, ok_todo7, pred_ft, tp, y_te):
+def _(
+    classes,
+    ds_test_ft,
+    grad_cam,
+    mo,
+    modele_ft,
+    np,
+    ok_todo7,
+    pred_ft,
+    tp,
+    y_te,
+):
     tp.bloquer_si(not ok_todo7, mo, "Terminez le TODO 7 pour appliquer Grad-CAM.")
     for _p in modele_ft.parameters():
         _p.requires_grad_(True)  # nécessaire si une partie du réseau était gelée
@@ -1156,7 +1225,12 @@ def _(mo):
     **Votre réponse :** le modèle regarde-t-il l'animal ou autre chose (fond, coussin, main) ?
     Les erreurs s'expliquent-elles par la zone regardée ?
 
-    ...
+    Quand la prédiction est juste, la carte est bien sur l'animal, par exemple sur la tête du Boxer ou du Yorkshire.
+    Sur les erreurs c'est moins propre. Pour le Wheaten Terrier pris pour un Great Pyrenees la zone rouge est sur un
+    tronc d'arbre, et pour l'Egyptian Mau pris pour un Sphynx elle est sur le fond. Une partie des erreurs vient
+    donc d'un modèle qui regarde le fond. Pour le Staffordshire pris pour un American Bulldog il regarde bien le
+    chien, l'erreur vient plutôt de la ressemblance entre les deux races. Je n'ai pas regardé la carte de la vraie
+    classe.
     """)
     return
 
