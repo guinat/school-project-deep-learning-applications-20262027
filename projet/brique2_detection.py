@@ -32,7 +32,7 @@ def _(mo):
     mo.md(r"""
     # Projet Usine 4.0 — Brique 2 : Localisation des défauts
 
-    **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement PETIOT
+    **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement OTERO
 
     ## 1. La question et les données
 
@@ -387,7 +387,16 @@ def _(ap50_par_classe, bilans_test, mo, noms, np, tp, verites_test):
 
 
 @app.cell
-def _(bilans_test, detections_test, images_test, mo, noms, tp, types_test, verites_test):
+def _(
+    bilans_test,
+    detections_test,
+    images_test,
+    mo,
+    noms,
+    tp,
+    types_test,
+    verites_test,
+):
     # Image de test avec les défauts annotés (vert) et les détections de YOLO (rouge)
     def _dessiner(i):
         im = tp.dessiner_boites(tp.Image.open(images_test[i]), verites_test[i][0], classes=[1] * len(verites_test[i][0]))

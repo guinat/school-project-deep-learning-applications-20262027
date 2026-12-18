@@ -429,7 +429,12 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :** non, les classes sont très déséquilibrées. Sur l'entraînement, `boots` compte 1731 boîtes et
+    `Person` 1720, contre 245 pour `forklift`, 231 pour `no_goggle`, 389 pour `no_vest` et 563 pour `no_helmet`.
+
+    Les plus exposées sont les classes d'absence, à la fois rares et minuscules : une boîte `no_helmet` médiane couvre
+    0,05 % de l'image et une boîte `no_goggle` 0,06 %. C'est embêtant, car ce sont justement les situations dangereuses
+    qu'un système de sécurité doit signaler.
     """)
     return
 
@@ -536,15 +541,26 @@ def _(mo):
     return
 
 
-@app.function
-def boites_depuis_masque(masque, aire_min):
-    """Une boîte [x1, y1, x2, y2] par composante connexe d'au moins aire_min pixels."""
-    # TODO 3
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(cv2, np):
+    def boites_depuis_masque(masque, aire_min):
+        """Une boîte [x1, y1, x2, y2] par composante connexe d'au moins aire_min pixels."""
+        # TODO 3
+        n, etiquettes, stats, centres = cv2.connectedComponentsWithStats(masque.astype(np.uint8))
+
+        boites = []
+        for i in range(1, n): 
+            x, y, largeur, hauteur, aire = stats[i]
+            if aire >= aire_min:
+                boites.append([int(x), int(y), int(x + largeur), int(y + hauteur)])
+
+        return boites
+
+    return (boites_depuis_masque,)
 
 
 @app.cell(hide_code=True)
-def _(mo, tests, tp):
+def _(boites_depuis_masque, mo, tests, tp):
     ok_todo3, _affichage = tp.verifier(tests.tests_boites_masque(boites_depuis_masque), mo)
     _affichage
     return (ok_todo3,)
@@ -575,7 +591,30 @@ def _(mo):
 def evaluer_detections(predictions, verites, seuil_iou=0.5):
     """predictions : liste de (boite, score) ; verites : liste de boîtes. Renvoie tp, fp, fn, precision, rappel."""
     # TODO 4
-    raise NotImplementedError("À compléter")
+    tp, fp = 0, 0
+    associees = set() 
+
+    for boite, score in sorted(predictions, key=lambda p: p[1], reverse=True):
+        meilleure_iou, meilleur_j = 0.0, None
+        for j, verite in enumerate(verites):
+            if j in associees:
+                continue
+            valeur = iou(boite, verite)
+            if valeur > meilleure_iou:
+                meilleure_iou, meilleur_j = valeur, j
+
+        if meilleur_j is not None and meilleure_iou >= seuil_iou:
+            tp += 1
+            associees.add(meilleur_j)
+        else:
+            fp += 1
+
+    fn = len(verites) - len(associees)
+
+    precision = tp / (tp + fp) if tp + fp > 0 else 0
+    rappel = tp / (tp + fn) if tp + fn > 0 else 0
+
+    return {"tp": tp, "fp": fp, "fn": fn, "precision": precision, "rappel": rappel}
 
 
 @app.cell(hide_code=True)
@@ -620,7 +659,7 @@ def _(images_val, mo):
 
 
 @app.cell
-def _(cv2, hsv_aire, hsv_sat, hsv_teinte, hsv_val, np):
+def _(boites_depuis_masque, cv2, hsv_aire, hsv_sat, hsv_teinte, hsv_val, np):
     def detecter_casques_couleur(image_rgb):
         """Baseline classique : renvoie (masque, liste de (boite, score)) pour une image RGB."""
         _hsv = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2HSV)
@@ -718,8 +757,12 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. La baseline oublie surtout : sur la validation, précision 34 %, rappel 7 % (11 casques trouvés, 155 oubliés,
+    21 fausses alertes). Elle trouve bien les casques jaunes vifs et proches, comme sur l'image d'exemple, mais elle
+    ne peut pas voir les casques blancs, bleus ou verts. Les petits casques passent sous l'aire minimale. À l'inverse,
+    tout objet jaune ou orange de la bonne forme (gilet, engin, panneau) peut déclencher une fausse alerte.
+    2. Non. L'absence de casque n'a pas de couleur propre : il faudrait d'abord localiser les têtes, puis vérifier ce
+    qu'elles portent. Ne pas trouver de jaune ne prouve rien, puisque le casque peut être blanc.
     """)
     return
 
@@ -842,9 +885,18 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Les mieux détectées (AP@0.5) sont `goggles` (0,88), `Person` (0,88), `vest` (0,84) et `forklift` (0,81). Les moins
+    bien détectées sont `no_goggle` (0,05), `no_helmet` (0,45) et `no_gloves` (0,58). `no_goggle` et `no_helmet` cumulent
+    peu d'exemples et des boîtes minuscules. La règle n'est pas absolue : `forklift` est rare mais très grand (37 % de
+    l'image), et `goggles` est petit mais bien détecté.
+    2. Le mAP@0.5:0.95 fait la moyenne sur des seuils d'IoU de 0,5 à 0,95 : une détection acceptée à 0,95 l'est aussi à
+    0,5, donc la moyenne ne peut pas dépasser la valeur à 0,5. L'écart est le plus grand pour `goggles` (0,88 contre
+    0,40), puis `forklift` (0,81 contre 0,54). Pour les lunettes, la boîte est petite et fine : un décalage de quelques
+    pixels fait chuter l'IoU. `Person`, aux grandes boîtes, perd moins (0,88 contre 0,68).
+    3. Mon fine-tuning court (30 % des images, 2 époques, 320 px) a pris 22 s sur CPU. Le modèle fourni demande environ
+    3,3 fois plus d'images, 10 fois plus d'époques et 1,7 fois plus de pixels : 22 × 3,3 × 10 × 1,7 ≈ 1250 s, soit une
+    vingtaine de minutes (ordre de grandeur). Un CPU récent suffit pour YOLOv8n sur ce petit jeu. Pour 100 époques, un
+    modèle plus gros ou plus d'images, un GPU devient nécessaire.
     """)
     return
 
@@ -885,7 +937,28 @@ def _(mo):
 def courbe_seuils(predictions_par_image, verites_par_image, seuils):
     """Précision, rappel et F1 cumulés sur toutes les images, pour chaque seuil de confiance."""
     # TODO 5
-    raise NotImplementedError("À compléter")
+    resultats = {"seuil": [], "precision": [], "rappel": [], "f1": []}
+
+    for seuil in seuils:
+        tp, fp, fn = 0, 0, 0
+        for predictions, verites in zip(predictions_par_image, verites_par_image):
+            gardees = [(boite, score) for boite, score in predictions if score >= seuil]
+            bilan = evaluer_detections(gardees, verites)
+            tp += bilan["tp"]
+            fp += bilan["fp"]
+            fn += bilan["fn"]
+
+        # précision et rappel se calculent sur les totaux, pas en moyennant les images
+        precision = tp / (tp + fp) if tp + fp > 0 else 0
+        rappel = tp / (tp + fn) if tp + fn > 0 else 0
+        f1 = 2 * precision * rappel / (precision + rappel) if precision + rappel > 0 else 0
+
+        resultats["seuil"].append(seuil)
+        resultats["precision"].append(precision)
+        resultats["rappel"].append(rappel)
+        resultats["f1"].append(f1)
+
+    return resultats
 
 
 @app.cell(hide_code=True)
@@ -969,7 +1042,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(mo):
-    seuil_choisi = mo.ui.slider(0.05, 0.95, step=0.05, value=0.5, label="Seuil retenu", show_value=True)
+    seuil_choisi = mo.ui.slider(0.05, 0.95, step=0.05, value=0.1, label="Seuil retenu", show_value=True)
     seuil_choisi
     return (seuil_choisi,)
 
@@ -1063,9 +1136,21 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Je retiens **0,10**. Sur la validation, le F1 est maximal à 0,35 (précision 91 %, rappel 41 %), mais un oubli peut
+    coûter un accident alors qu'une fausse alerte coûte quelques secondes. À 0,10, le rappel monte à 44 % et la précision
+    tombe à 55 %, soit à peu près une fausse alerte pour une alerte juste. À 0,05, le rappel atteint 49 % mais la
+    précision descend à 39 %, ce qui risque de lasser le superviseur. Même au seuil le plus bas, plus d'une tête sans
+    casque sur deux est manquée : le seuil seul ne règle pas le problème.
+    2. Sur le test : précision 56 % et rappel 50 % (89 trouvés, 90 oubliés, 69 fausses alertes), proches de la
+    validation (55 % et 44 %). La validation contient 71 objets de cette classe, le test 179. À 95 %, l'incertitude est
+    d'environ ±12 points sur le rappel en validation, et ±7 à 8 points sur la précision et le rappel du test. Ces chiffres
+    donnent un ordre de grandeur, pas une valeur précise.
+    3. Les oublis sont surtout des têtes très petites, vues de loin : la surface médiane d'une tête oubliée est de 0,02 %
+    de l'image, contre 1,1 % pour une tête trouvée. Sur les 69 fausses alertes, 37 touchent une vraie tête sans casque
+    mais sont trop mal placées (IoU sous 0,5), 24 sont des doublons, 4 tombent sur un casque et 4 ailleurs.
+
+    Pour `helmet`, au seuil 0,35 (meilleur F1 en validation) : précision 88 % et rappel 66 % sur le test, contre 25 % et
+    6 % pour la baseline couleur.
     """)
     return
 
@@ -1144,7 +1229,14 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :** seule l'approche YOLO + SAM permet de compter, car elle donne un masque par personne
+    (segmentation d'instances). DeepLab réunit toutes les personnes dans une seule classe : deux personnes qui se
+    touchent forment une seule région. Le comptage dépend toutefois de YOLO : 2 personnes sur 3 annotées dans la première
+    image, et 5 pour 4 dans la troisième.
+
+    DeepLab est le plus rapide (environ 100 à 300 ms contre 550 à 670 ms sur ce CPU). Je l'utiliserais pour mesurer une
+    surface ou savoir si quelqu'un se trouve dans une zone interdite. J'utiliserais YOLO + SAM pour compter, suivre chaque
+    personne ou pré-annoter des données.
     """)
     return
 
@@ -1164,7 +1256,7 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     app_fichier = mo.ui.file(filetypes=[".jpg", ".jpeg", ".png", ".webp"], label="Déposer une image", kind="area")
-    app_conf = mo.ui.slider(0.05, 0.9, step=0.05, value=0.3, label="Seuil de confiance", show_value=True)
+    app_conf = mo.ui.slider(0.05, 0.9, step=0.05, value=0.1, label="Seuil de confiance", show_value=True)
     app_iou = mo.ui.slider(0.1, 0.9, step=0.05, value=0.7, label="Seuil de la NMS", show_value=True)
     mo.vstack([app_fichier, mo.hstack([app_conf, app_iou])])
     return app_conf, app_fichier, app_iou
@@ -1204,14 +1296,14 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Détecter les personnes sans casque sur un chantier |
-    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | ... |
-    | Seuil retenu et justification métier | ... |
-    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | Seuillage HSV jaune-orange et règles de forme : précision 25 %, rappel 6 % (18 trouvés, 276 oubliés, 54 fausses alertes) |
+    | Modèle retenu et pourquoi | YOLOv8n fine-tuné (20 époques, 416 px) : mAP@0.5 de 0,67 en validation, détecte l'absence de casque, rapide sur CPU ; sur `helmet`, précision 88 % et rappel 66 % au test |
+    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | Rappel : 50 % (±7 points), avec une précision de 56 % |
+    | Seuil retenu et justification métier | 0,10 : un oubli coûte bien plus qu'une fausse alerte ; plus bas, les fausses alertes deviennent trop nombreuses |
+    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | Entraînement d'une vingtaine de minutes sur CPU (estimation) ; inférence d'environ 15 ms par image à 416 px ; un PC sans GPU suffit pour quelques caméras. Le principal coût est l'annotation |
+    | Principaux cas d'échec | Têtes petites ou lointaines, boîtes mal placées, doublons ; `no_goggle` presque jamais détecté |
+    | Le deep learning est-il justifié ici ? | Oui : la baseline couleur trouve 6 % des casques et ne peut pas détecter leur absence |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Non, une tête sans casque sur deux est manquée. Il faut plus d'images `no_helmet` issues des vraies caméras (le jeu mêle des images générées), une résolution plus élevée, un modèle plus gros, un suivi sur plusieurs images vidéo et un essai sur site |
     """)
     return
 
@@ -1242,7 +1334,7 @@ def _(mo):
 
 
 @app.cell
-def _(bouton_neu, cv2, mo, np, ok_todo3, ok_todo4, tp):
+def _(boites_depuis_masque, bouton_neu, cv2, mo, np, ok_todo3, ok_todo4, tp):
     tp.bloquer_si(not (ok_todo3 and ok_todo4), mo, "Terminez les TODO 3 et 4 d'abord.")
     mo.stop(not tp.lance(bouton_neu), mo.md("Cliquez pour lancer (plusieurs minutes sur CPU : trois époques de fine-tuning)."))
     _cible = tp.DONNEES / "neu-yolo"

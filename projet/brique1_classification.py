@@ -46,7 +46,7 @@ def _(mo):
     mo.md(r"""
     # Projet Usine 4.0 — Brique 1 : Classification
 
-    **Groupe :** ... · **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement PETIOT
+    **Groupe :** ... · **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement OTARO
 
     **Mode d'emploi de ce modèle**
 
