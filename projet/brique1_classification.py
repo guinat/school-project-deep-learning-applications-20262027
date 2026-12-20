@@ -46,7 +46,7 @@ def _(mo):
     mo.md(r"""
     # Projet Usine 4.0 — Brique 1 : Classification
 
-    **Groupe :** ... · **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement OTARO
+    **Groupe :** ... · **Membres :** Elyes DOS SANTOS, Nathan GUIHOT, Faikidine AHMED, Arno GUILLARME, Clement OTERO
 
     **Mode d'emploi de ce modèle**
 
@@ -526,6 +526,7 @@ def _(
     _extracteur = nn.Sequential(_cartes, nn.AdaptiveAvgPool2d(1), nn.Flatten())
 
     _emb = tp.extraire_embeddings(_extracteur, ds_train_eval)
+    _cartes.cpu()  #extraire_embeddings a mis le modèle sur la puce graphique ; on le remet sur le processeur
     _scaler = StandardScaler().fit(_emb)
     _logreg = LogisticRegression(max_iter=3000).fit(_scaler.transform(_emb), y_train)
 
