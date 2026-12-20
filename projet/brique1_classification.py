@@ -71,10 +71,13 @@ def _(mo):
     mo.md(r"""
     ## 1. La question et les données
 
-    Quelle question métier cette brique traite-t-elle ? Quelles données, en quelle quantité, comment
-    sont-elles découpées (entraînement, validation, test) ?
+    Quelle question métier cette brique traite-t-elle ?
 
-    ...
+    On veut reconnaître automatiquement le type de défaut présent sur une tôle, parmi 6 types.
+
+    Quelles données, en quelle quantité, comment sont-elles découpées (entraînement, validation, test) ?
+
+    On utilise 900 images de NEU-DET : 180 pour l'entraînement, 120 pour la validation et 600 pour le test, avec autant d'images par type.
     """)
     return
 
@@ -111,21 +114,23 @@ def _(mo):
 
     Une méthode sans réseau de neurones, raisonnable pour ce problème : laquelle, pourquoi, quel score ?
 
-    ...
+    On utilise HOG + LBP + SVM, car les défauts se distinguent par leurs contours et leur texture, et on obtient 87,2 % sur le test.
     """)
     return
 
 
 @app.cell
 def _(local_binary_pattern, np):
-    # LBP pour détecter les détails fins
+    # LBP pour détecter les détails fins : transforme une image en 10 nombres qui décrivent sa texture
     def descripteur_lbp(img):
         img = img.convert("L")
         ar = np.asarray(img)
 
+        # Compare chaque pixel à ses 8 voisins (rayon 1) ; "uniform" ne laisse que 10 codes possibles
         codes = local_binary_pattern(ar, 8, 1, method= "uniform")
 
         hist, _ = np.histogram(codes, bins= 10, range= (0, 10))
+        # On divise par le total pour avoir des proportions (somme = 1)
         hist = hist / hist.sum()
 
         return hist
@@ -149,8 +154,10 @@ def _(descripteur_lbp, hog, np):
         img_lbp = descripteur_lbp(img) # pour les détails fins on veut la plus haute résolution
         img = img.convert("L").resize((128,128)) # on resize l'image pour le HOG pour travailler avec de plus petits vecteurs
         array = np.asarray(img) / 255.0
+        # HOG : compte les directions des contours (9 directions) dans des cellules de 16x16 pixels
         img_hog = hog(array, orientations= 9, pixels_per_cell= (16,16), cells_per_block= (2,2))
 
+        # Met les deux vecteurs bout à bout
         return np.concatenate([img_hog, img_lbp])
 
     return (descripteur_hog_lbp,)
@@ -167,10 +174,11 @@ def _(descripteur_hog_lbp, images_train, tp, y_train):
 
 @app.cell
 def _(descripteur_hog_lbp, images_train, images_val, np, tp, y_train, y_val):
-    # ...
+    # Calcule les vecteurs HOG + LBP de toutes les images d'entraînement et de validation
     _ds_train = tp.DatasetImages(images_train, y_train, transform=lambda x: x)
     _ds_val = tp.DatasetImages(images_val, y_val, transform=lambda x: x)
 
+    # np.stack empile les vecteurs : une ligne par image
     train_hl = np.stack([descripteur_hog_lbp(_ds_train.image_brute(i)) for i in range(len(_ds_train))])
     val_hl = np.stack([descripteur_hog_lbp(_ds_val.image_brute(i)) for i in range(len(_ds_val))])
     return train_hl, val_hl
@@ -194,9 +202,11 @@ def _(
     y_train,
     y_val,
 ):
-    # ...
+    # Entraîne un SVM avec une valeur de C et renvoie son accuracy de validation et le modèle
     def classifieur_svm(c):
+        # StandardScaler met les valeurs à la même échelle ; C règle la tolérance aux erreurs ; "rbf" permet une frontière courbe
         svm = make_pipeline(StandardScaler(), SVC(C=c, kernel="rbf")).fit(train_hl, y_train)
+        # La moyenne des True/False donne la part de bonnes réponses
         svm_acc = float(np.mean(svm.predict(val_hl) == np.asarray(y_val)))
         return svm_acc, svm
 
@@ -210,6 +220,7 @@ def _(classifieur_svm):
     for _c, (_acc, _) in _essais.items():
         print(_c, _acc)
 
+    # En cas d'égalité, max() garde le premier, donc le plus petit C
     _meilleur_c = max(_essais, key=lambda c: _essais[c][0])
     svm_baseline = _essais[_meilleur_c][1]
     # à accuracy égale on décide de garder c=10 car 10<100 ainsi le modèle sera moins exposé au surapprentissage
@@ -223,7 +234,7 @@ def _(mo):
 
     Quel modèle, quelle stratégie d'adaptation, quels réglages essayés (comparés sur la validation) ?
 
-    ...
+    On garde EfficientNet-B0 gelé (features[:6]) avec une régression logistique, car il fait 100 % sur la validation, contre 98,3 % avec toutes les features et au mieux 96,7 % avec le fine-tuning.
     """)
     return
 
@@ -235,6 +246,7 @@ def _(images_train, images_val, tp, y_train, y_val):
     from sklearn.linear_model import LogisticRegression
     from torchvision import transforms as T
 
+    # Même normalisation des couleurs que pour le pré-entraînement sur ImageNet
     _norm = T.Normalize(tp.MOYENNE, tp.ECART)
     transfo_eval = T.Compose([T.Resize((224, 224)), T.ToTensor(), _norm])
     # Une tôle retournée reste une tôle : retournements horizontaux et verticaux
@@ -266,21 +278,25 @@ def _(
     y_train,
     y_val,
 ):
-    # ...
+    # Transforme les images en vecteurs avec le réseau gelé, puis entraîne une régression logistique dessus
     def evaluer_lineaire(extracteur):
         tp.fixer_graine(0)
+        # Embedding : le vecteur de nombres que le réseau produit pour chaque image
         emb_tr = tp.extraire_embeddings(extracteur, ds_train_eval)
         emb_va = tp.extraire_embeddings(extracteur, ds_val)
         clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=3000)).fit(emb_tr, y_train)
         acc = float(np.mean(clf.predict(emb_va) == np.asarray(y_val)))
+        # Petite fonction gardée pour plus tard, pour prédire sur d'autres images
         predire = lambda ds: clf.predict(tp.extraire_embeddings(extracteur, ds))
         return {"acc": acc, "predire": predire}
 
     # Features basses (112 valeurs)
     _m = tp.charger_modele("efficientnet_b0")
+    # features[:6] garde les 6 premiers blocs ; AdaptiveAvgPool2d(1) fait la moyenne de chaque carte
     _bas = nn.Sequential(_m.features[:6], nn.AdaptiveAvgPool2d(1), nn.Flatten())
     # Features complètes (1280 valeurs)
     _complet = tp.charger_modele("efficientnet_b0")
+    # nn.Identity() ne fait rien : on enlève la dernière couche pour récupérer le vecteur de 1280 valeurs
     _complet.classifier = nn.Identity()
 
     resultats_lineaires = {
@@ -298,10 +314,13 @@ def _(ds_train_aug, nn, noms, torch, tp):
     # EfficientNet-B0 à 6 classes, gelé sauf la tête et les n derniers étages
     def construire_modele(n_etages):
         modele = tp.charger_modele("efficientnet_b0")
+        # Dropout éteint 20 % des valeurs au hasard à l'entraînement contre le surapprentissage
         modele.classifier = nn.Sequential(nn.Dropout(0.2), nn.Linear(1280, len(noms)))
         for p in modele.parameters():
+            # False = poids gelé, il ne change pas pendant l'entraînement
             p.requires_grad = False
         if n_etages > 0: 
+            # [-n_etages:] prend les n derniers étages
             for p in modele.features[-n_etages:].parameters():
                 p.requires_grad = True
         for p in modele.classifier.parameters():
@@ -319,16 +338,21 @@ def _(ds_train_aug, nn, noms, torch, tp):
         params_backbone = [p for p in modele.features.parameters() if p.requires_grad]
         if params_backbone:
             groupes.append({"params": params_backbone, "lr": lr_backbone})
+        # AdamW ajuste les poids ; weight_decay les empêche de devenir trop grands
         optimiseur = torch.optim.AdamW(groupes, weight_decay=1e-4)
+        # label_smoothing évite que le modèle soit trop sûr de lui
         critere = nn.CrossEntropyLoss(label_smoothing=0.1)
         chargeur = torch.utils.data.DataLoader(ds_train_aug, batch_size=32, shuffle=True)
 
         for _ in range(epoques):
             modele.train()
             for x, y in chargeur:
+                # Remet les gradients à zéro, sinon ils s'additionnent d'un lot à l'autre
                 optimiseur.zero_grad()
+                # Calcule l'erreur, puis backward() calcule les gradients
                 critere(modele(x.to(dev)), y.to(dev)).backward()
                 optimiseur.step()
+        # eval() passe en mode prédiction (dropout désactivé)
         return modele.eval()
 
     return construire_modele, entrainer
@@ -355,10 +379,12 @@ def _(
         chemin = _dossier / f"brique1_ft{n_etages}.pt"
         if chemin.exists():
             modele = construire_modele(n_etages)
+            # map_location="cpu" permet de charger les poids même sans carte graphique
             modele.load_state_dict(torch.load(chemin, map_location="cpu"))
         else:
             modele = entrainer(n_etages)
             torch.save(modele.state_dict(), chemin)
+        # tp.predire renvoie (classes, probabilités) : [0] garde les classes
         predire = lambda ds: tp.predire(modele, ds)[0]
         acc = float(np.mean(predire(ds_val) == np.asarray(y_val)))
         return {"acc": acc, "predire": predire}
@@ -395,6 +421,7 @@ def _(
     _emb_val = tp.extraire_embeddings(_extracteur, ds_val)
 
     for _n in (10, 30, 100):
+        # *_ ignore les autres valeurs renvoyées (validation et test)
         _imgs, _y, *_ = tp.charger_neu(n_train_par_classe=_n, n_val_par_classe=20, n_test_par_classe=100)
 
         # Baseline : SVM, en gardant le meilleur C
@@ -447,7 +474,7 @@ def _(mo):
     Tableau comparatif (mêmes données, même métrique pour toutes les méthodes), cas d'échec, seuil ou réglage
     retenu et sa justification en termes de coût métier.
 
-    ...
+    Le deep learning fait 4 erreurs sur 600 contre 77 pour la baseline, et on n'a pas de seuil car on suppose que toutes les erreurs coûtent pareil.
     """)
     return
 
@@ -468,6 +495,7 @@ def _(images_test, mo, noms, np, pred_test, tp, y_test):
     # Matrice de confusion et images mal classées par le modèle retenu
     _matrice, _fig = tp.matrice_confusion(y_test, pred_test, noms, taille=5)
 
+    # np.flatnonzero donne les positions des images mal classées
     _erreurs = np.flatnonzero(pred_test != np.asarray(y_test))
     _ds = tp.DatasetImages(images_test, y_test, transform=None)
     _titres = [f"réel {noms[y_test[i]]}\nprédit {noms[pred_test[i]]}" for i in _erreurs]
@@ -505,11 +533,15 @@ def _(
     _imgs, _titres = [], []
     for _i in np.flatnonzero(pred_test != np.asarray(y_test)):
         _x, _ = _ds[_i]
+        # no_grad : pas besoin de gradients ici ; _x[None] ajoute la dimension du lot (1 image)
         with torch.no_grad():
             _a = _cartes(_x[None])[0] 
         for _nom, _c in (("prédit", pred_test[_i]), ("réel", y_test[_i])):
+            # Poids de chaque carte pour la classe ; on divise par scale_ pour annuler la mise à l'échelle
             _poids = torch.tensor(_logreg.coef_[_c] / _scaler.scale_, dtype=torch.float32)
+            # Somme pondérée des cartes ; relu garde seulement ce qui va dans le sens de la classe
             _carte = torch.relu((_poids[:, None, None] * _a).sum(0))
+            # Ramène la carte entre 0 et 1 (1e-8 évite une division par zéro)
             _carte = (_carte - _carte.min()) / (_carte.max() - _carte.min() + 1e-8)
             _imgs.append(tp.superposer(tp.denormaliser(_x), _carte.numpy()))
             _titres.append(f"{_nom} : {noms[_c]}")

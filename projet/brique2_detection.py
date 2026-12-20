@@ -53,6 +53,7 @@ def _(np, tp):
     dossier_yolo = tp.DONNEES / "neu-yolo-projet"
     config_yolo = dossier_yolo / "config.yaml"
     if not config_yolo.exists():
+        # Convertit les annotations du format VOC (.xml) au format YOLO (.txt)
         config_yolo = tp.voc_vers_yolo(tp.DONNEES / "NEU", dossier_yolo, tp.NEU_CLASSES, parties=tp.decoupage_neu())
 
     noms = tp.NEU_CLASSES
@@ -62,6 +63,7 @@ def _(np, tp):
 
     # Type d'une image d'après son nom de fichier (crazing_12.jpg -> crazing)
     def type_image(chemin):
+        # next() renvoie le premier type dont le nom correspond au début du fichier
         return next(c for c, nom in enumerate(noms) if chemin.stem.startswith(nom))
 
     _toutes = [p for partie in ("train", "val", "test") for p in tp.lister_images(dossier_yolo, partie)]
@@ -100,23 +102,28 @@ def _(COUT_FAUSSE_ALERTE, COUT_OUBLI, SEUIL_IOU, cv2, np):
     def iou(boite_a, boite_b):
         ax1, ay1, ax2, ay2 = boite_a
         bx1, by1, bx2, by2 = boite_b
+        # max(0, ...) donne 0 si les boîtes ne se touchent pas
         inter = max(0, min(ax2, bx2) - max(ax1, bx1)) * max(0, min(ay2, by2) - max(ay1, by1))
         union = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
         return float(inter / union) if union > 0 else 0.0
 
     # Une boîte par composante connexe du masque d'au moins aire_min pixels
     def boites_depuis_masque(masque, aire_min):
+        # Regroupe les pixels voisins en zones ; connectivity=8 compte aussi les diagonales
         n, _, stats, _ = cv2.connectedComponentsWithStats(masque.astype(np.uint8), connectivity=8)
         return [[float(x), float(y), float(x + w), float(y + h)]
+                # stats[1:] : on saute la zone 0, qui est le fond
                 for x, y, w, h, aire in stats[1:] if aire >= aire_min]
 
     # Associe les prédictions (par score décroissant) aux vérités libres ; compte tp, fp, fn sur une image
     def evaluer_detections(predictions, verites, seuil_iou=SEUIL_IOU):
         libres = list(range(len(verites)))
         vp = fp = 0
+        # Le signe - trie du score le plus grand au plus petit
         for boite, _ in sorted(predictions, key=lambda p: -p[1]):
             ious = [iou(boite, verites[j]) for j in libres]
             if ious and max(ious) >= seuil_iou:
+                # np.argmax donne le défaut qui recouvre le mieux ; on le retire pour ne pas le compter deux fois
                 libres.pop(int(np.argmax(ious)))
                 vp += 1
             else:
@@ -130,6 +137,7 @@ def _(COUT_FAUSSE_ALERTE, COUT_OUBLI, SEUIL_IOU, cv2, np):
         vp, fp, fn = (sum(r[k] for r in par_image) for k in ("tp", "fp", "fn"))
         return {
             "tp": vp, "fp": fp, "fn": fn,
+            # max(1, ...) évite une division par zéro
             "precision": vp / max(1, vp + fp),
             "rappel": vp / max(1, vp + fn),
             "f1": 2 * vp / max(1, 2 * vp + fp + fn),
@@ -163,9 +171,12 @@ def _(boites_depuis_masque, cv2, np, tp):
     def baseline(images_gris, sigma, lissage, k, noyau, aire):
         sorties = []
         for gris in images_gris:
+            # Taille (0, 0) : OpenCV la calcule tout seul à partir de la force du flou
             lisse = cv2.GaussianBlur(gris, (0, 0), lissage) if lissage > 0 else gris
             ecart = np.abs(lisse - cv2.GaussianBlur(gris, (0, 0), sigma))
+            # On garde les pixels bien plus différents du fond que la moyenne
             masque = (ecart > ecart.mean() + k * ecart.std()).astype(np.uint8)
+            # Fermeture : bouche les petits trous et relie les zones proches
             masque = cv2.morphologyEx(masque, cv2.MORPH_CLOSE, np.ones((noyau, noyau), np.uint8))
             sorties.append([(b, 1.0) for b in boites_depuis_masque(masque, aire)])
         return sorties
@@ -185,6 +196,7 @@ def _(baseline, bilan, images_val, lire_gris, verites_val):
         for a in (150, 400, 800, 1500)
     ]
     _gris_val = [lire_gris(p) for p in images_val]
+    # Teste tous les réglages et garde celui qui a le coût le plus bas (**r passe le dictionnaire comme arguments)
     reglage_baseline, bilan_baseline_val = min(
         ((r, bilan(baseline(_gris_val, **r), verites_val)) for r in _grille), key=lambda e: e[1]["cout"])
     print("réglage retenu :", reglage_baseline)
@@ -218,19 +230,23 @@ def _(config_yolo, mo, pd, shutil, tp):
         if not chemin.exists():
             tp.fixer_graine(0)
             modele = tp.charger_yolo("yolov8n.pt")
+            # imgsz = taille des images, batch = images par lot, amp=False = calculs en précision normale
             modele.train(data=str(config_yolo), epochs=30, imgsz=TAILLE, batch=16, workers=0, amp=False,
                          seed=0, deterministic=True, plots=False, verbose=False,
                          project=str(tp.SORTIES / "brique2"), name=nom, exist_ok=True, **options)
+            # best.pt contient les poids de la meilleure époque
             shutil.copy(modele.trainer.save_dir / "weights" / "best.pt", chemin)
             shutil.copy(modele.trainer.save_dir / "results.csv", chemin.with_suffix(".csv"))
         courbes = pd.read_csv(chemin.with_suffix(".csv"))
         courbes.columns = [c.strip() for c in courbes.columns]
+        # idxmax donne la ligne où le mAP est le plus haut
         meilleure = int(courbes["epoch"][courbes["metrics/mAP50-95(B)"].idxmax()])
         print(f"{nom} : meilleure époque {meilleure}/30, entraînement {courbes['time'].iloc[-1] / 60:.0f} min")
         return tp.charger_yolo(str(chemin))
 
     modeles = {
         "YOLOv8n": modele_yolo("yolov8n_320"),
+        # flipud=0.5 : une image sur deux est retournée verticalement
         "YOLOv8n + retournement vertical": modele_yolo("yolov8n_320_flipud", flipud=0.5),
     }
     return TAILLE, modeles
@@ -240,8 +256,10 @@ def _(config_yolo, mo, pd, shutil, tp):
 def _(TAILLE, images_val, modeles, tp):
     predictions_val, temps_inference = {}, {}
     for _nom, _m in modeles.items():
+        # Premier passage à vide, pour ne pas compter le démarrage du modèle dans le temps
         tp.predictions_yolo(_m, images_val[:4], taille=TAILLE)
         with tp.Chrono() as _c:
+            # conf=0.01 garde presque toutes les boîtes ; agnostique=True enlève les doublons même s'ils sont de types différents
             predictions_val[_nom] = tp.predictions_yolo(_m, images_val, conf=0.01, taille=TAILLE, agnostique=True)
         temps_inference[_nom] = _c.secondes / len(images_val) * 1000
     return predictions_val, temps_inference
@@ -261,6 +279,7 @@ def _(bilan, np, verites_val):
 
     # Seuil de coût minimal pour un rapport oubli / fausse alerte donné
     def meilleur_seuil(bilans, rapport=10):
+        # np.argmin donne la position du coût le plus bas
         return SEUILS[int(np.argmin([rapport * b["fn"] + b["fp"] for b in bilans]))]
 
     return SEUILS, courbe, garder, meilleur_seuil
@@ -343,8 +362,10 @@ def _(
         "YOLO": garder(_brutes, seuil_retenu),
     }
     bilans_test = {nom: bilan(d, verites_test) for nom, d in detections_test.items()}
+    # Type de la boîte la plus sûre, ou -1 si aucune boîte
     types_yolo_test = np.array([int(c[np.argmax(s)]) if len(s) else -1 for _, s, c in _brutes])
 
+    # val() calcule les scores officiels de YOLO (mAP), ici sur le test
     _r = modeles[nom_retenu].val(data=str(config_yolo), split="test", imgsz=TAILLE, batch=16, workers=0,
                                  plots=False, verbose=False, project=str(tp.SORTIES / "brique2"), name="test",
                                  exist_ok=True)
@@ -377,6 +398,7 @@ def _(bilans_test, map50_test, mo, np, tp, types_test, types_yolo_test):
 @app.cell
 def _(ap50_par_classe, bilans_test, mo, noms, np, tp, verites_test):
     # Rappel par type de boîte annotée, et AP@0.5 de YOLO par type
+    # np.concatenate met les boîtes de toutes les images dans un seul tableau
     _classes = np.concatenate([v[1] for v in verites_test])
     _trouvees = {n: np.concatenate([r["trouvees"] for r in b["par_image"]]).astype(bool)
                  for n, b in bilans_test.items()}
@@ -404,7 +426,9 @@ def _(
         return tp.dessiner_boites(im, [b for b, _ in det], classes=[0] * len(det), epaisseur=2)
 
     _pi = bilans_test["YOLO"]["par_image"]
+    # Les 4 images avec le plus d'oublis
     _oublis = sorted(range(len(_pi)), key=lambda i: -_pi[i]["fn"])[:4]
+    # Les 4 images avec le plus de fausses alertes
     _alertes = sorted(range(len(_pi)), key=lambda i: -_pi[i]["fp"])[:4]
     mo.vstack([
         mo.md("**Cas d'échec de YOLO** (vert : annoté ; rouge : détecté). En haut le plus d'oublis, en bas le plus "
